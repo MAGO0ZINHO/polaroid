@@ -47,7 +47,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:30px}
   <div class="stage" id="stage">
     <label class="pick" id="pick">
       <span><b id="pickTitle">Escolher foto</b><br><span id="pickSub">toque aqui ou arraste um arquivo</span></span>
-      <input type="file" id="file" accept="image/*" hidden>
+      <input type="file" id="file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
     </label>
     <canvas id="view"></canvas>
     <div class="status" id="status"></div>
@@ -110,10 +110,13 @@ if(gl){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
 }
-function size(w,h,max){const k=Math.min(1,max/Math.max(w,h));view.width=Math.round(w*k);view.height=Math.round(h*k);gl.viewport(0,0,view.width,view.height)}
+const stg=document.createElement('canvas'),sctx=stg.getContext('2d');
+const MAXTEX=gl?Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)):4096;
+function size(w,h,max){max=Math.min(max,MAXTEX);const k=Math.min(1,max/Math.max(w,h));view.width=stg.width=Math.max(1,Math.round(w*k));view.height=stg.height=Math.max(1,Math.round(h*k));gl.viewport(0,0,view.width,view.height)}
+function stageFrame(source){sctx.drawImage(source,0,0,stg.width,stg.height);return stg}
 function render(source,forceFilter){
   const w=view.width,h=view.height;
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,source);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,source===img?stg:stageFrame(source));
   gl.uniform1i(U.t,0);gl.uniform2f(U.px,1/w,1/h);
   gl.uniform1f(U.amt,$('amt').value/100);gl.uniform1f(U.grain,+$('grain').value);
   gl.uniform1f(U.vig,$('vig').value/100);
@@ -134,7 +137,7 @@ function setMode(m){
 }
 function reset(){
   stopVideo();img=null;
-  if(video){video.pause();video.removeAttribute('src');video.load();video=null}
+  if(video){video.pause();video.removeAttribute('src');video.load();video.remove();video=null;audio=null}
   view.style.display='none';$('pick').style.display='grid';$('vidctl').style.display='none';
   $('save').disabled=true;$('share').style.display='none';msg.textContent='';status.textContent='';
 }
@@ -142,27 +145,41 @@ function load(f){
   if(!f)return;
   name=(f.name||'arquivo').replace(/\.[^.]+$/,'');
   const url=URL.createObjectURL(f);
-  if(f.type.startsWith('video/')){if(mode!=='video')setMode('video');loadVideo(url)}
-  else if(f.type.startsWith('image/')){if(mode!=='photo')setMode('photo');loadPhoto(url)}
-  else msg.textContent='Esse arquivo não é foto nem vídeo.';
+  const ext=(f.name||'').split('.').pop().toLowerCase();
+  const isVid=f.type.startsWith('video/')||['mp4','mov','webm','3gp','mkv','m4v','avi'].includes(ext);
+  const isImg=f.type.startsWith('image/')||['jpg','jpeg','png','webp','gif','bmp','heic','heif'].includes(ext);
+  status.textContent='Abrindo…';
+  if(isVid){if(mode!=='video')setMode('video');status.textContent='Abrindo…';loadVideo(url)}
+  else if(isImg||mode==='photo'){if(mode!=='photo')setMode('photo');status.textContent='Abrindo…';loadPhoto(url,f)}
+  else loadVideo(url);
 }
-function loadPhoto(url){
+function usePhoto(src,w,h){
+  size(w,h,MAX_PHOTO);sctx.drawImage(src,0,0,stg.width,stg.height);
+  img=src;show();render(img);$('save').disabled=false;status.textContent='';
+}
+function loadPhoto(url,f){
   const i=new Image();
-  i.onload=()=>{img=i;size(i.naturalWidth,i.naturalHeight,MAX_PHOTO);show();render(img);$('save').disabled=false};
-  i.onerror=()=>msg.textContent='Não consegui abrir essa foto.';
+  i.onload=()=>usePhoto(i,i.naturalWidth,i.naturalHeight);
+  i.onerror=async()=>{
+    try{const b=await createImageBitmap(f);usePhoto(b,b.width,b.height)}
+    catch(e){fail('Não consegui abrir essa foto. Se for HEIC/HEIF (formato de alguns celulares), mude a câmera para JPG ou mande a foto pelo WhatsApp e use a que ele salvar.')}
+  };
   i.src=url;
 }
+function fail(t){status.textContent='';view.style.display='none';$('pick').style.display='grid';$('pickSub').textContent=t;msg.textContent=t}
 function loadVideo(url){
   const v=document.createElement('video');
-  v.playsInline=true;v.preload='auto';v.src=url;
+  v.playsInline=true;v.preload='auto';v.setAttribute('playsinline','');
+  v.style.cssText='position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0';
+  document.body.appendChild(v);v.src=url;v.load();
   v.onloadeddata=()=>{
     video=v;size(v.videoWidth,v.videoHeight,MAX_VIDEO);show();render(v);
     $('vidctl').style.display='grid';$('save').disabled=false;
     status.textContent=fmt(v.duration)+' de vídeo';
   };
-  v.onerror=()=>msg.textContent='Não consegui abrir esse vídeo. Tente um MP4.';
+  v.onerror=()=>fail('Não consegui abrir esse arquivo. Para vídeo, use MP4; para foto, JPG ou PNG.');
 }
-function show(){view.style.display='block';$('pick').style.display='none';msg.textContent='';$('share').style.display='none'}
+function show(){view.style.display='block';$('pick').style.display='none';msg.textContent='';$('pickSub').textContent='toque aqui ou arraste um arquivo';$('share').style.display='none'}
 function fmt(s){s=Math.round(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 
 /* ---------- video ---------- */
@@ -249,7 +266,7 @@ async function saveFile(fname,blob){
 
 /* ---------- events ---------- */
 $('tPhoto').onclick=()=>setMode('photo');$('tVideo').onclick=()=>setMode('video');
-file.onchange=()=>{load(file.files[0]);file.value=''};
+const onPick=()=>{const f=file.files&&file.files[0];if(f){load(f);file.value=''}else{status.textContent=''}};file.addEventListener('change',onPick);file.addEventListener('input',onPick);
 $('other').onclick=()=>file.click();
 const stage=$('stage');
 stage.addEventListener('dragover',e=>e.preventDefault());
