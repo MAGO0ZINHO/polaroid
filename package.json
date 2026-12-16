@@ -1,0 +1,32 @@
+{
+  "name": "polaroid",
+  "version": "1.0.0",
+  "description": "Filtro Polaroid para fotos e vídeos",
+  "main": "electron/main.js",
+  "author": "MAGO0ZINHO",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win portable nsis --publish never"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/share": "9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0",
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.polaroid.filtro",
+    "productName": "Polaroid",
+    "files": ["electron/**", "www/**"],
+    "directories": { "output": "dist" },
+    "win": { "artifactName": "Polaroid-${version}-${arch}-${target}.${ext}" },
+    "portable": { "artifactName": "Polaroid-portatil.exe" },
+    "nsis": { "artifactName": "Polaroid-instalador.exe", "oneClick": false, "allowToChangeInstallationDirectory": true }
+  }
+}

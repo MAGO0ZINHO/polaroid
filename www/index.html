@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Polaroid</title>
+<style>
+:root{--bg:#141312;--panel:#1f1d1b;--ink:#f1ede4;--soft:#a39c90;--line:#34312d;--acc:#ff7a3d}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px}
+h1{margin:0;font-size:24px;font-weight:800;letter-spacing:-.01em}
+.tabs{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+.tabs button{border:0;background:none;color:var(--soft);min-height:38px;padding:0 16px;border-radius:999px;font-weight:600;font-size:15px;font-family:inherit;cursor:pointer}
+.tabs button.on{background:var(--acc);color:#fff}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:0 18px 18px;min-height:0}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+.stage{background:#0c0b0b;border-radius:18px;display:grid;place-items:center;position:relative;min-height:46vh;overflow:hidden}
+.pick{display:grid;place-items:center;gap:8px;text-align:center;color:var(--soft);font-weight:600;width:100%;height:100%;min-height:46vh;cursor:pointer;border:2px dashed var(--line);border-radius:18px;padding:20px}
+.pick b{color:var(--ink);font-size:18px}
+canvas#view{max-width:100%;max-height:72vh;display:none;border-radius:6px}
+.bar{position:absolute;left:12px;right:12px;bottom:12px;height:6px;background:rgba(255,255,255,.15);border-radius:3px;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--acc);border-radius:3px}
+.status{position:absolute;top:12px;left:12px;right:12px;text-align:center;font-size:14px;color:#fff;text-shadow:0 1px 3px #000}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:16px;align-content:start}
+.row{display:grid;gap:4px}
+.row label{display:flex;justify-content:space-between;font-weight:600}
+.row output{color:var(--soft);font-weight:400}
+input[type=range]{width:100%;accent-color:var(--acc);height:30px}
+.check{display:flex;gap:10px;align-items:center;min-height:40px;font-weight:600}
+.check input{width:22px;height:22px;accent-color:var(--acc)}
+.btn{font-weight:600;font-size:16px;font-family:inherit;min-height:48px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:#2a2724;color:var(--ink);cursor:pointer;width:100%}
+.btn.main{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:disabled{opacity:.4;cursor:default}
+.btns{display:grid;gap:10px}
+.msg{font-size:14px;color:var(--soft);margin:0;min-height:1.4em;overflow-wrap:anywhere}
+.vidctl{display:none;gap:10px;grid-template-columns:1fr 1fr}
+</style>
+</head>
+<body>
+<header>
+  <h1>Polaroid</h1>
+  <div class="tabs"><button id="tPhoto" class="on">Foto</button><button id="tVideo">Vídeo</button></div>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <label class="pick" id="pick">
+      <span><b id="pickTitle">Escolher foto</b><br><span id="pickSub">toque aqui ou arraste um arquivo</span></span>
+      <input type="file" id="file" accept="image/*" hidden>
+    </label>
+    <canvas id="view"></canvas>
+    <div class="status" id="status"></div>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+  </div>
+  <aside>
+    <div class="row"><label for="amt">Intensidade <output id="amtOut">100%</output></label><input type="range" id="amt" min="0" max="150" value="100"></div>
+    <div class="row"><label for="grain">Granulado <output id="grainOut">4</output></label><input type="range" id="grain" min="0" max="20" value="4"></div>
+    <div class="row"><label for="vig">Bordas escuras <output id="vigOut">10%</output></label><input type="range" id="vig" min="0" max="60" value="10"></div>
+    <div class="row"><label for="soft">Suavidade <output id="softOut">100%</output></label><input type="range" id="soft" min="0" max="300" value="100"></div>
+    <label class="check"><input type="checkbox" id="orig"> Ver original</label>
+    <div class="vidctl" id="vidctl"><button class="btn" id="play">▶ Prévia</button><button class="btn" id="stop">■ Parar</button></div>
+    <div class="btns">
+      <button class="btn main" id="save" disabled>Salvar foto</button>
+      <button class="btn" id="share" style="display:none">Compartilhar</button>
+      <button class="btn" id="other">Escolher outro arquivo</button>
+    </div>
+    <p class="msg" id="msg"></p>
+  </aside>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const view=$('view'),file=$('file'),msg=$('msg'),status=$('status');
+let mode='photo',img=null,video=null,audio=null,recording=false,lastSaved=null,name='foto';
+const MAX_PHOTO=3000,MAX_VIDEO=1280;
+
+/* ---------- WebGL filter ---------- */
+const gl=view.getContext('webgl',{preserveDrawingBuffer:true,premultipliedAlpha:false});
+if(!gl){status.textContent='Seu aparelho não tem WebGL.'}
+const VS=`attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
+const FS=`precision highp float;
+varying vec2 uv;uniform sampler2D t;uniform vec2 px;uniform float amt,grain,vig,soft,seed,orig;
+float cv(float x,float lo,float hi){float v=clamp(.5+(x-.5)*.9,0.,1.);if(v>=.5)v=1.-(1.-v)*(1.-.25*(v-.5));return lo+v*(hi-lo);}
+float hash(vec2 q){return fract(sin(dot(q,vec2(12.9898,78.233))+seed)*43758.5453);}
+void main(){
+ vec3 c0=texture2D(t,uv).rgb;
+ if(orig>.5){gl_FragColor=vec4(c0,1.);return;}
+ vec2 r=px*soft*min(amt,1.);
+ vec3 c=c0*.4+(texture2D(t,uv+vec2(r.x,0.)).rgb+texture2D(t,uv-vec2(r.x,0.)).rgb+texture2D(t,uv+vec2(0.,r.y)).rgb+texture2D(t,uv-vec2(0.,r.y)).rgb)*.15;
+ float l=dot(c,vec3(.299,.587,.114));
+ c=mix(vec3(l),c,1.-.22*amt);
+ vec3 g=vec3(cv(c.r,8./255.,240./255.),cv(c.g,9./255.,228./255.),cv(c.b,12./255.,214./255.));
+ c=c+(g-c)*amt;
+ float d=distance(uv,vec2(.5))/.7071;
+ c*=1.-vig*smoothstep(.35,1.,d);
+ c+=(hash(floor(uv/px))-.5)*grain/40.*.35;
+ gl_FragColor=vec4(clamp(c,0.,1.),1.);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);return s}
+let prog,U={};
+if(gl){
+  prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
+  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  const a=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+  ['t','px','amt','grain','vig','soft','seed','orig'].forEach(k=>U[k]=gl.getUniformLocation(prog,k));
+  const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+}
+function size(w,h,max){const k=Math.min(1,max/Math.max(w,h));view.width=Math.round(w*k);view.height=Math.round(h*k);gl.viewport(0,0,view.width,view.height)}
+function render(source,forceFilter){
+  const w=view.width,h=view.height;
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,source);
+  gl.uniform1i(U.t,0);gl.uniform2f(U.px,1/w,1/h);
+  gl.uniform1f(U.amt,$('amt').value/100);gl.uniform1f(U.grain,+$('grain').value);
+  gl.uniform1f(U.vig,$('vig').value/100);
+  gl.uniform1f(U.soft,Math.max(0.6,w/2000)*$('soft').value/100);
+  gl.uniform1f(U.seed,Math.random()*100);
+  gl.uniform1f(U.orig,!forceFilter&&$('orig').checked?1:0);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+
+/* ---------- loading ---------- */
+function setMode(m){
+  if(recording)return;
+  mode=m;$('tPhoto').classList.toggle('on',m==='photo');$('tVideo').classList.toggle('on',m==='video');
+  file.accept=m==='photo'?'image/*':'video/*';
+  $('pickTitle').textContent=m==='photo'?'Escolher foto':'Escolher vídeo';
+  $('save').textContent=m==='photo'?'Salvar foto':'Gravar vídeo com filtro';
+  reset();
+}
+function reset(){
+  stopVideo();img=null;
+  if(video){video.pause();video.removeAttribute('src');video.load();video=null}
+  view.style.display='none';$('pick').style.display='grid';$('vidctl').style.display='none';
+  $('save').disabled=true;$('share').style.display='none';msg.textContent='';status.textContent='';
+}
+function load(f){
+  if(!f)return;
+  name=(f.name||'arquivo').replace(/\.[^.]+$/,'');
+  const url=URL.createObjectURL(f);
+  if(f.type.startsWith('video/')){if(mode!=='video')setMode('video');loadVideo(url)}
+  else if(f.type.startsWith('image/')){if(mode!=='photo')setMode('photo');loadPhoto(url)}
+  else msg.textContent='Esse arquivo não é foto nem vídeo.';
+}
+function loadPhoto(url){
+  const i=new Image();
+  i.onload=()=>{img=i;size(i.naturalWidth,i.naturalHeight,MAX_PHOTO);show();render(img);$('save').disabled=false};
+  i.onerror=()=>msg.textContent='Não consegui abrir essa foto.';
+  i.src=url;
+}
+function loadVideo(url){
+  const v=document.createElement('video');
+  v.playsInline=true;v.preload='auto';v.src=url;
+  v.onloadeddata=()=>{
+    video=v;size(v.videoWidth,v.videoHeight,MAX_VIDEO);show();render(v);
+    $('vidctl').style.display='grid';$('save').disabled=false;
+    status.textContent=fmt(v.duration)+' de vídeo';
+  };
+  v.onerror=()=>msg.textContent='Não consegui abrir esse vídeo. Tente um MP4.';
+}
+function show(){view.style.display='block';$('pick').style.display='none';msg.textContent='';$('share').style.display='none'}
+function fmt(s){s=Math.round(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+
+/* ---------- video ---------- */
+let loopOn=false;
+function loop(){
+  if(!loopOn||!video)return;
+  render(video,recording);
+  if(video.duration)$('barFill').style.width=(video.currentTime/video.duration*100)+'%';
+  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(loop);else requestAnimationFrame(loop);
+}
+function ensureAudio(){
+  if(audio||!video)return;
+  try{
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const src=ctx.createMediaElementSource(video);const dest=ctx.createMediaStreamDestination();
+    src.connect(dest);src.connect(ctx.destination);audio={ctx,dest};
+  }catch(e){audio={dest:null}}
+}
+async function playVideo(fromStart){
+  if(!video)return;
+  ensureAudio();if(audio.ctx&&audio.ctx.state==='suspended')await audio.ctx.resume();
+  if(fromStart)video.currentTime=0;
+  $('bar').style.display='block';loopOn=true;
+  await video.play();loop();
+}
+function stopVideo(){loopOn=false;if(video)video.pause();$('bar').style.display='none'}
+function pickMime(){
+  const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return list.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+async function recordVideo(){
+  if(!window.MediaRecorder){msg.textContent='Este aparelho não consegue gravar vídeo.';return}
+  const mime=pickMime();
+  const stream=view.captureStream(30);
+  ensureAudio();
+  if(audio.dest)audio.dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8e6}:{});
+  const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  recording=true;$('save').disabled=true;$('play').disabled=true;$('other').disabled=true;
+  status.textContent='Gravando com filtro… o vídeo toca até o fim';
+  const done=new Promise(r=>rec.onstop=r);
+  video.onended=()=>{if(rec.state!=='inactive')rec.stop()};
+  rec.start(500);
+  await playVideo(true);
+  await done;
+  video.onended=null;stopVideo();recording=false;
+  $('save').disabled=false;$('play').disabled=false;$('other').disabled=false;
+  status.textContent='';
+  const type=(rec.mimeType||mime||'video/webm').split(';')[0];
+  const ext=type.includes('mp4')?'mp4':'webm';
+  await saveFile(name+'_polaroid.'+ext,new Blob(chunks,{type}));
+}
+
+/* ---------- saving (PC / Android / navegador) ---------- */
+const Cap=window.Capacitor;
+const isAndroid=!!(Cap&&Cap.isNativePlatform&&Cap.isNativePlatform());
+const FS_=isAndroid?Cap.registerPlugin('Filesystem'):null;
+const Share=isAndroid?Cap.registerPlugin('Share'):null;
+function b64(blob){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(blob)})}
+async function saveFile(fname,blob){
+  try{
+    if(window.native&&window.native.save){
+      const p=await window.native.save(fname,await blob.arrayBuffer());
+      msg.textContent=p?'Salvo em: '+p:'Salvamento cancelado.';return;
+    }
+    if(isAndroid){
+      const path='Polaroid/'+fname,CH=3*1024*1024;
+      for(let i=0;i<blob.size;i+=CH){
+        const data=await b64(blob.slice(i,i+CH));
+        if(i===0)await FS_.writeFile({path,data,directory:'DOCUMENTS',recursive:true});
+        else await FS_.appendFile({path,data,directory:'DOCUMENTS'});
+        status.textContent='Salvando… '+Math.min(100,Math.round((i+CH)/blob.size*100))+'%';
+      }
+      status.textContent='';
+      const {uri}=await FS_.getUri({path,directory:'DOCUMENTS'});
+      lastSaved=uri;$('share').style.display='block';
+      msg.textContent='Salvo em Documentos/Polaroid/'+fname+'. Use "Compartilhar" para mandar ou salvar na galeria.';
+      return;
+    }
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();a.remove();
+    msg.textContent='Baixado: '+fname;
+  }catch(e){status.textContent='';msg.textContent='Não deu para salvar: '+(e&&e.message||e)}
+}
+
+/* ---------- events ---------- */
+$('tPhoto').onclick=()=>setMode('photo');$('tVideo').onclick=()=>setMode('video');
+file.onchange=()=>{load(file.files[0]);file.value=''};
+$('other').onclick=()=>file.click();
+const stage=$('stage');
+stage.addEventListener('dragover',e=>e.preventDefault());
+stage.addEventListener('drop',e=>{e.preventDefault();load(e.dataTransfer.files[0])});
+['amt','grain','vig','soft'].forEach(id=>$(id).addEventListener('input',()=>{
+  $(id+'Out').textContent=$(id).value+(id==='grain'?'':'%');
+  if(img)render(img);else if(video&&!loopOn)render(video);
+}));
+$('orig').onchange=()=>{if(img)render(img);else if(video&&!loopOn)render(video)};
+$('play').onclick=()=>{if(video&&!video.paused)stopVideo();else playVideo(video&&video.ended)};
+$('stop').onclick=()=>{if(!recording){stopVideo();if(video){video.currentTime=0;setTimeout(()=>render(video),80)}}};
+$('save').onclick=()=>{
+  if(mode==='photo'&&img){render(img,true);view.toBlob(b=>saveFile(name+'_polaroid.jpg',b),'image/jpeg',0.93);if($('orig').checked)setTimeout(()=>render(img),50)}
+  else if(mode==='video'&&video)recordVideo();
+};
+$('share').onclick=async()=>{try{await Share.share({title:'Polaroid',files:[lastSaved]})}catch(e){}};
+}
+</script>
+</body>
+</html>
